@@ -51,6 +51,22 @@ def _get_owner_id(tab_state_id: int) -> int:
     return db.session.query(TabState.user_id).filter_by(id=tab_state_id).scalar()
 
 
+ALLOWED_TAB_STATE_UPDATE_FIELDS = {
+    "label",
+    "active",
+    "database_id",
+    "catalog",
+    "schema",
+    "sql",
+    "query_limit",
+    "hide_left_bar",
+    "template_params",
+    "latest_query_id",
+    "saved_query_id",
+    "extra_json",
+}
+
+
 class TabStateView(BaseSupersetView):
     @has_access_api
     @expose("/", methods=("POST",))
@@ -153,7 +169,11 @@ class TabStateView(BaseSupersetView):
             return Response(status=403)
 
         try:
-            fields = {k: json.loads(v) for k, v in request.form.to_dict().items()}
+            fields = {
+                k: json.loads(v)
+                for k, v in request.form.to_dict().items()
+                if k in ALLOWED_TAB_STATE_UPDATE_FIELDS
+            }
             db.session.query(TabState).filter_by(id=tab_state_id).update(fields)
             db.session.commit()
             return json_success(json.dumps(tab_state_id))
