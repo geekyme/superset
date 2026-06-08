@@ -46,7 +46,7 @@ from superset.extensions import cache_manager
 from superset.models import core as models
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
-from superset.models.sql_lab import Query
+from superset.models.sql_lab import Query, TabState
 from superset.result_set import SupersetResultSet
 from superset.sql.parse import Table
 from superset.utils import core as utils, json
@@ -711,6 +711,84 @@ class TestCore(SupersetTestCase):
         data["latest_query_id"] = "null"
         response = self.client.put(f"/tabstateview/{tab_state_id}", data=data)
         assert response.status_code == 200
+
+    def test_tabstate_put_rejects_disallowed_fields(self):
+        """
+        Regression test for mass-assignment vulnerability (GH #1).
+
+        Sending disallowed fields such as ``user_id`` or ``autorun`` via
+        ``PUT /tabstateview/<id>`` must not modify the underlying row.
+        """
+        self.login(ADMIN_USERNAME)
+
+        # create a tab
+        data = {
+            "queryEditor": json.dumps(
+                {
+                    "name": "Mass-assign test",
+                    "dbId": 1,
+                    "schema": None,
+                    "autorun": False,
+                    "sql": "SELECT 1",
+                    "queryLimit": 1000,
+                }
+            )
+        }
+        resp = self.get_json_resp("/tabstateview/", data=data)
+        tab_state_id = resp["id"]
+
+        original = db.session.query(TabState).get(tab_state_id)
+        original_user_id = original.user_id
+        original_autorun = original.autorun
+
+        # attempt to overwrite user_id and autorun via PUT
+        response = self.client.put(
+            f"/tabstateview/{tab_state_id}",
+            data={
+                "user_id": json.dumps(99999),
+                "autorun": json.dumps(True),
+                "sql": json.dumps("SELECT 2"),
+            },
+        )
+        assert response.status_code == 200
+
+        db.session.expire(original)
+        refreshed = db.session.query(TabState).get(tab_state_id)
+
+        # allowed field should be updated
+        assert refreshed.sql == "SELECT 2"
+        # disallowed fields must remain unchanged
+        assert refreshed.user_id == original_user_id
+        assert refreshed.autorun == original_autorun
+
+    def test_tabstate_put_rejects_id_overwrite(self):
+        """PUT must not allow overwriting the primary key."""
+        self.login(ADMIN_USERNAME)
+
+        data = {
+            "queryEditor": json.dumps(
+                {
+                    "name": "PK overwrite test",
+                    "dbId": 1,
+                    "schema": None,
+                    "autorun": False,
+                    "sql": "SELECT 1",
+                    "queryLimit": 1000,
+                }
+            )
+        }
+        resp = self.get_json_resp("/tabstateview/", data=data)
+        tab_state_id = resp["id"]
+
+        response = self.client.put(
+            f"/tabstateview/{tab_state_id}",
+            data={"id": json.dumps(99999)},
+        )
+        assert response.status_code == 200
+
+        refreshed = db.session.query(TabState).get(tab_state_id)
+        assert refreshed is not None
+        assert refreshed.id == tab_state_id
 
     def test_virtual_table_explore_visibility(self):
         # test that default visibility it set to True
