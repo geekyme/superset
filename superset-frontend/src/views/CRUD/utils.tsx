@@ -469,7 +469,7 @@ const createSchemaValidator =
 
 const createFieldExtractor =
   (predicate: (payload: unknown) => boolean) =>
-  (errors: ValidationError[]) =>
+  (errors: ValidationError[]): string[] =>
     errors.flatMap(error =>
       Object.entries(error.extra)
         .filter(([, payload]) => predicate(payload))
